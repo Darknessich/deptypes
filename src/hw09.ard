@@ -1,36 +1,120 @@
 \import Data.Maybe
-\import lect07 (Decide)
+\import Function (o)
+\import Function.Meta
+\import Logic
+\import Meta
+\import Paths
+\import Paths.Meta
+\import hw07 (ReflTransClosure, rtc-base, rtc-refl, rtc-trans)
+\import lect06 (Functor, fmap, fmap-comp)
+\import lect07 (Decide, no, yes)
 \import lect09
-
 
 -- 1. Докажите, что оператор >>= ассоциативен для Monad Term
 
 \func Term->>=-assoc {A B C : \Set} (t : Term A) (k : A -> Term B) (l : B -> Term C)
-  : (t >>= k) >>= l = {Term C} t >>= \lam a => k a >>= l => {?}
+  : (t >>= k) >>= l = {Term C} t >>= \lam a => k a >>= l \elim t
+  | unit => idp
+  | var v => idp
+  | app t1 t2 => pmap2 app (Term->>=-assoc t1 k l) (Term->>=-assoc t2 k l)
+  | lam t => pmap lam $ Term->>=-assoc t (liftM k) (liftM l)
+          *> pmap (t >>=) (ext $ liftM-bind k l)
+\where {
+  \func liftM-bind {A B C : \Set} (k : A -> Term B) (l : B -> Term C)  (v : Maybe A)
+    : liftM k v >>= liftM l = liftM (\lam a => k a >>= l) v
+    \elim v
+    | nothing => idp
+    | just a => termMap-bind (k a) l (liftM l) (\lam _ => idp)
+
+  \func termMap-bind {A B C D : \Set} {f : A -> B} {g : C -> D}
+    (t : Term A) (l : A -> Term C) (k : B -> Term D)
+    (p : \Pi (a : A) -> k (f a) = termMap g (l a))
+    : termMap f t >>= k = termMap g (t >>= l)
+    \elim t
+    | unit => idp
+    | var v => p v
+    | app t1 t2 => pmap2 app (termMap-bind t1 l k p) (termMap-bind t2 l k p)
+    | lam t => pmap lam $ termMap-bind t (liftM l) (liftM k) (liftM-square p)
+
+  \func liftM-square {A B C D : \Set} {f : A -> B} {g : C -> D} {l : A -> Term C} {k : B -> Term D}
+    (p : \Pi (a : A) -> k (f a) = termMap g (l a))  (a : Maybe A)
+    : liftM k (fmap f a) = termMap (fmap g) (liftM l a)
+    \elim a
+    | nothing => idp
+    | just a => pmap (termMap just) (p a)
+             *> termMap-comp just g (l a)
+             *> inv (termMap-comp (fmap g) just (l a))
+
+  \func termMap-comp {A B C : \Set} (f : B -> C) (g : A -> B) (t : Term A)
+    : termMap f (termMap g t) = termMap (\lam x => f (g x)) t
+    \elim t
+    | unit => idp
+    | var v => idp
+    | app t1 t2 => pmap2 app (termMap-comp f g t1) (termMap-comp f g t2)
+    | lam t => pmap lam $ termMap-comp (fmap f) (fmap g) t
+            *> pmap (termMap __ t) (ext \lam m => inv $ fmap-comp f g m)
+}
 
 
 -- 2. Определите отношение многошаговой редукции на Term
 
-\func Red {V : \Set} (t s : Term V) : \Type => {?}
-
+\func Red {V : \Set} (t s : Term V) : \Type
+  => ReflTransClosure Red1 t s
 
 -- 3. Стратегия редукции -- это функция, которая каждому терму сопоставляет либо некоторый терм,
 --    к которому он редуцируется за 1 шаг, либо доказательство, что таких термов нет
 --    Определите любую стратегию редукции
 
-\func strategy {V : \Set} (t : Term V) : Decide (\Sigma (s : Term V) (Red1 t s)) => {?}
+\func strategy {V : \Set} (t : Term V) : Decide (\Sigma (s : Term V) (Red1 t s)) \elim t
+  | unit => no \lam (_, r) => \case r \with {}
+  | var v => no \lam (_, r) => \case r \with {}
+  | app t1 t2 => \case strategy t1 \with {
+    | yes (s, r) => yes (app s t2, red-left r idp)
+    | no n1 => \case strategy t2 \with {
+      | yes (s, r) => yes (app t1 s, red-right idp r)
+      | no n2 => finish-app t1 t2 n1 n2
+    }
+  }
+  | lam t => \case strategy t \with {
+    | yes (s, r) => yes (lam s, red-lam r)
+    | no n => no \lam (s, r) => cases (s, r) \with {
+      | lam s, red-lam r => n (s, r)
+    }
+  }
+\where {
+  \func finish-app {V : \Set} (t1 t2 : Term V)
+    (n1 : Not (\Sigma (s : Term V) (Red1 t1 s)))
+    (n2 : Not (\Sigma (s : Term V) (Red1 t2 s)))
+    : Decide (\Sigma (s : Term V) (Red1 (app t1 t2) s))
+    \elim t1
+    | lam t => yes (t >>= maybe t2 var, beta t idp idp)
+    | unit => no $ strategy-app-absurd unit t2 (\lam _ p => \case p \with {}) n1 n2
+    | var v => no $ strategy-app-absurd (var v) t2 (\lam _ p => \case p \with {}) n1 n2
+    | app s1 s2 => no $ strategy-app-absurd (app s1 s2) t2 (\lam _ p => \case p \with {}) n1 n2
 
+  \func strategy-app-absurd {V : \Set}
+    (t1 t2 : Term V)
+    (p : \Pi (b : Term (Maybe V)) -> Not (t1 = lam b))
+    (n1 : Not (\Sigma (s : Term V) (Red1 t1 s)))
+    (n2 : Not (\Sigma (s : Term V) (Red1 t2 s)))
+    : Not (\Sigma (s : Term V) (Red1 (app t1 t2) s))
+    => \lam (s, r) => cases (s, r) \with {
+      | s, beta f q _ => p f q
+      | app s1 s2, red-left r idp => n1 (s1, r)
+      | app s1 s2, red-right idp r => n2 (s2, r)
+    }
+}
 
 -- 4. Докажите, что подтермы достижимого терма достижимы
 
-\func appAccLeft {V : \Set} {t s : Term V} (a : Acc Red1 (app t s)) : Acc Red1 t
-  => {?}
+\func appAccLeft {V : \Set} {t s : Term V} (a : Acc Red1 (app t s)) : Acc Red1 t \elim a
+  | acc f => acc \lam t' r => appAccLeft $ f (app t' s) (red-left r idp)
 
-\func appAccRight {V : \Set} {t s : Term V} (a : Acc Red1 (app t s)) : Acc Red1 s
-  => {?}
+\func appAccRight {V : \Set} {t s : Term V} (a : Acc Red1 (app t s)) : Acc Red1 s \elim a
+  | acc f => acc \lam s' r => appAccRight $ f (app t s') (red-right idp r)
 
-\func subLamAcc {V : \Set} {t : Term (Maybe V)} (a : Acc Red1 (lam t)) : Acc Red1 t
-  => {?}
+\func subLamAcc {V : \Set} {t : Term (Maybe V)} (a : Acc Red1 (lam t)) : Acc Red1 t \elim a
+  | acc f => acc \lam t' r => subLamAcc $ f (lam t') (red-lam r)
 
 
 -- 5. Докажите следующую обобщенную лемму о подстановке и выведите из нее обычную версию:
@@ -38,16 +122,70 @@
 
 \func substLem {U V : \Set} (ctx : U -> Type) (b : Term U) (B : Type) (h : hasType ctx b B)
                (ctx' : V -> Type) (a : U -> Term V) (h' : \Pi (u : U) -> hasType ctx' (a u) (ctx u))
-  : hasType ctx' (b >>= a) B => {?}
+  : hasType ctx' (b >>= a) B
+  \elim b, B, h
+  | unit, Unit, unit-type => unit-type
+  | var v, B, var-type p => rewriteI p (h' v)
+  | app b1 b2, B, app-type T h1 h2
+    => app-type T (substLem ctx b1 (Arr T B) h1 ctx' a h') (substLem ctx b2 T h2 ctx' a h')
+  | lam b, Arr T S, lam-type h => lam-type $ substLem (maybe T ctx) b S h (maybe T ctx') (liftM a) (
+    \case \elim __ \with {
+      | nothing => var-type idp
+      | just u => renameLem just ctx' (maybe T ctx') (a u) (ctx u) (h' u) (\lam _ => idp)
+    })
+\where {
+  \func renameLem {U V : \Set}
+      (f : U -> V) (ctx : U -> Type) (ctx' : V -> Type)
+      (t : Term U) (T : Type) (h : hasType ctx t T)
+      (h' : \Pi (u : U) -> ctx' (f u) = ctx u)
+      : hasType ctx' (termMap f t) T
+    \elim t, T, h
+    | unit, Unit, unit-type => unit-type
+    | var u, T, var-type p => var-type (h' u *> p)
+    | app t1 t2, T, app-type S h1 h2
+      => app-type S (renameLem f ctx ctx' t1 (Arr S T) h1 h') (renameLem f ctx ctx' t2 S h2 h')
+    | lam t, Arr T S, lam-type h
+      => lam-type $ renameLem (fmap f) (maybe T ctx) (maybe T ctx') t S h (\case \elim __ \with {
+        | nothing => idp
+        | just u => h' u
+      })
+}
 
-\func substLem1 => {?}
+\func substLem1 {V : \Set} {ctx : V -> Type} (b : Term (Maybe V)) {A B : Type}
+    (h : hasType (maybe A ctx) b B) (a : Term V) (h' : hasType ctx a A)
+    : hasType ctx (b >>= maybe a var) B
+  => substLem (maybe A ctx) b B h ctx (maybe a var) (\case \elim __ \with {
+    | nothing => h'
+    | just v => var-type idp
+  })
 
 
 -- 6. Докажите, что если Г |- a : A и Red a a', то Г |- a' : A
 
 \func redLem {V : \Set} {ctx : V -> Type} {a a' : Term V} (r : Red a a') {A : Type} (h : hasType ctx a A)
-  : hasType ctx a' A => {?}
+  : hasType ctx a' A
+  \elim r
+  | rtc-base r => redLem1 r h
+  | rtc-refl p => rewriteI p h
+  | rtc-trans {z} r1 r2 => redLem r2 $ redLem r1 h
+\where {
+  \func redLem1 {V : \Set} {ctx : V -> Type} {a a' : Term V} (r : Red1 a a') {A : Type} (h : hasType ctx a A)
+      : hasType ctx a' A
+    \elim a, a', r, A, h
+    | app a1 a2, a', beta f p q, A, app-type T h1 h2
+      => rewrite q $ substLem1 f (lamBodyType p h1) a2 h2
+    | app a1 a2, app a' a'', red-left r p, A, app-type T h1 h2
+      => app-type T (redLem1 r h1) $ rewriteI p h2
+    | app a1 a2, app a' a'', red-right p r, A, app-type T h1 h2
+    => app-type T (rewriteI p h1) (redLem1 r h2)
+    | lam a, lam a', red-lam r, (Arr T A), lam-type h
+      => lam-type $ redLem1 r h
 
+  \func lamBodyType {V : \Set} {a : Term V} {f : Term (Maybe V)} (p : a = lam f)
+      {ctx : V -> Type} {T A : Type} (h : hasType ctx a (Arr T A))
+      : hasType (maybe T ctx) f A
+    \elim p, h | idp, lam-type h => h
+}
 
 -- Optional
 -- 7. Для доказательства typeableInterp понадобится вспомогательное утверждение. Докажите его
@@ -64,4 +202,29 @@
 \func typeableInterp {U V : \Set} (ctx : U -> Type) (env : U -> Term V)
                      (C : \Pi (u : U) -> Interp (ctx u) (env u)) {t : Term U} {T : Type}
                      (p : hasType ctx t T)
-  : Interp T (t >>= env) => {?}
+  : Interp T (t >>= env)
+  \elim t, T, p
+  | unit, Unit, unit-type => neutralInterp Unit unit-neutral
+  | var u, T, var-type p => rewriteI p $ C u
+  | app t1 t2, T, app-type S p q => (typeableInterp ctx env C p) (t2 >>= env) (typeableInterp ctx env C q)
+  | lam t', Arr S T, lam-type p => \lam s i =>
+    \have
+    | C' : \Pi (u : Maybe U) -> Interp (maybe S ctx u) (maybe s env u)
+      => \case \elim __ \with {| nothing => i | just u => C u}
+    \in redInterp (headBeta idp idp $ subst-lift t' s env) (interpAcc S s i) (typeableInterp (maybe S ctx) (maybe s env) C' p)
+\where {
+  \func subst-lift {U V : \Set} (t : Term (Maybe U)) (s : Term V) (env : U -> Term V)
+     : (t >>= liftM env) >>= maybe s var = t >>= maybe s env
+    => >>=-assoc t (liftM env) (maybe s var) *> pmap (t >>=) (ext $ \case \elim __ \with {
+      | nothing => idp
+      | just v => subst-bind just (maybe s var) (env v) *> return-right (env v)
+    })
+
+  \func subst-bind {U V W : \Set} (f : U -> V) (env : V -> Term W) (t : Term U)
+    : termMap f t >>= env = t >>= \lam (u : U) => env (f u) \elim t
+    | unit => idp
+    | var v => idp
+    | app t1 t2 => pmap2 app (subst-bind f env t1) (subst-bind f env t2)
+    | lam t => pmap lam $ subst-bind (fmap f) (liftM env) t
+            *> pmap (t >>=) (ext $ \case \elim __ \with {| nothing => idp | just u => idp})
+}
