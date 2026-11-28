@@ -1,5 +1,4 @@
 \import Data.Maybe
-\import Function (o)
 \import Function.Meta
 \import Logic
 \import Meta
@@ -125,7 +124,7 @@
   : hasType ctx' (b >>= a) B
   \elim b, B, h
   | unit, Unit, unit-type => unit-type
-  | var v, B, var-type p => rewriteI p (h' v)
+  | var v, B, var-type idp => h' v
   | app b1 b2, B, app-type T h1 h2
     => app-type T (substLem ctx b1 (Arr T B) h1 ctx' a h') (substLem ctx b2 T h2 ctx' a h')
   | lam b, Arr T S, lam-type h => lam-type $ substLem (maybe T ctx) b S h (maybe T ctx') (liftM a) (
@@ -166,7 +165,7 @@
   : hasType ctx a' A
   \elim r
   | rtc-base r => redLem1 r h
-  | rtc-refl p => rewriteI p h
+  | rtc-refl idp => h
   | rtc-trans {z} r1 r2 => redLem r2 $ redLem r1 h
 \where {
   \func redLem1 {V : \Set} {ctx : V -> Type} {a a' : Term V} (r : Red1 a a') {A : Type} (h : hasType ctx a A)
@@ -174,10 +173,10 @@
     \elim a, a', r, A, h
     | app a1 a2, a', beta f p q, A, app-type T h1 h2
       => rewrite q $ substLem1 f (lamBodyType p h1) a2 h2
-    | app a1 a2, app a' a'', red-left r p, A, app-type T h1 h2
-      => app-type T (redLem1 r h1) $ rewriteI p h2
-    | app a1 a2, app a' a'', red-right p r, A, app-type T h1 h2
-    => app-type T (rewriteI p h1) (redLem1 r h2)
+    | app a1 a2, app a' a'', red-left r idp, A, app-type T h1 h2
+      => app-type T (redLem1 r h1) h2
+    | app a1 a2, app a' a'', red-right idp r, A, app-type T h1 h2
+    => app-type T h1 (redLem1 r h2)
     | lam a, lam a', red-lam r, (Arr T A), lam-type h
       => lam-type $ redLem1 r h
 
@@ -195,7 +194,121 @@
   | app t a', s => headBeta {f : Term (Maybe V)} (a = a') (lam f = t) (f >>= maybe a var = s)
 
 \func redInterp {V : \Set} {a t s : Term V} {T : Type} (r : HeadRed a t s)
-                (acc : Acc Red1 a) (q : Interp T s) : Interp T t => {?}
+                (acc : Acc Red1 a) (q : Interp T s) : Interp T t \elim T
+  | Unit => expansionAcc (headExpansion r acc q) q
+  | Arr T S => \lam s' q' => redInterp (headApp r idp) acc (q s' q')
+
+\data Expansion {V : \Set} (t s : Term V) \elim t
+  | t => some-exp (t = s)
+  | t => reduce-exp {s' : Term V} (Red s s') (Expansion t s')
+  | app t1 t2 => all-exp (\Pi (t' : Term V) -> Red1 (app t1 t2) t' -> Expansion t' s)
+
+\func expansionAcc {V : \Set} {t s : Term V} (e : Expansion t s) (sn : Acc Red1 s) : Acc Red1 t
+  \elim t, e
+  | t, some-exp idp => sn
+  | t, reduce-exp r e => expansionAcc e $ redAcc r sn
+  | app t1 t2, all-exp f => acc \lam t' r => expansionAcc (f t' r) sn
+
+\func redAcc {V : \Set} {s s' : Term V} (r : Red s s') (sn : Acc Red1 s) : Acc Red1 s'
+  \elim r, sn
+  | rtc-base r, acc f => f s' r
+  | rtc-refl idp, sn => sn
+  | rtc-trans {z} r1 r2, sn => redAcc r2 $ redAcc r1 sn
+
+\func headExpansion {V : \Set} {a t s : Term V} (h : HeadRed a t s) (asn : Acc Red1 a) (ssn : Acc Red1 s)
+  : Expansion t s
+  \elim t, s, h
+  | app t1 t2, app s1 s2, headApp h idp
+    => appExpansion (headExpansion h asn $ appAccLeft ssn) $ appAccRight ssn
+  | app t1 _, s, headBeta idp idp h => betaExpansion h asn ssn
+
+\func appExpansion {V : \Set} {f g u : Term V} (e : Expansion f g) (sn : Acc Red1 u)
+  : Expansion (app f u) (app g u)
+  \elim f, e, sn
+  | f, some-exp idp, sn => some-exp idp
+  | f, reduce-exp r e, sn => reduce-exp (redAppLeft r) (appExpansion e sn)
+  | app f1 f2, all-exp x, acc sn => all-exp $ \case \elim __, \elim __ \with {
+    | _, beta f p q => \case p \with {}
+    | app f' _, red-left r idp => appExpansion (x f' r) (acc sn)
+    | app _ u', red-right idp r
+      => reduce-exp (rtc-base $ red-right idp r) $ appExpansion (all-exp x) (sn u' r)
+  }
+
+\func redAppLeft {V : \Set} {f g u : Term V} (r : Red f g) : Red (app f u) (app g u)
+\elim r
+  | rtc-base r => rtc-base $ red-left r idp
+  | rtc-refl idp => rtc-refl idp
+  | rtc-trans r1 r2 => rtc-trans (redAppLeft r1) (redAppLeft r2)
+
+\func redAppRight {V : \Set} {f a u : Term V} (r : Red a u) : Red (app f a) (app f u)
+  \elim r
+  | rtc-base r => rtc-base $ red-right idp r
+  | rtc-refl idp => rtc-refl idp
+  | rtc-trans r1 r2 => rtc-trans (redAppRight r1) (redAppRight r2)
+
+\func redLam {V : \Set} {f g : Term (Maybe V)} (r : Red f g) : Red (lam f) (lam g)
+  \elim r
+  | rtc-base r => rtc-base $ red-lam r
+  | rtc-refl idp => rtc-refl idp
+  | rtc-trans r1 r2 => rtc-trans (redLam r1) (redLam r2)
+
+\func betaExpansion {V : \Set} {a s : Term V} {f : Term (Maybe V)}
+                    (h : f >>= maybe a var = s) (asn : Acc Red1 a) (ssn : Acc Red1 s)
+                    : Expansion (app (lam f) a) s
+  \elim h, asn, ssn | idp, acc asn, acc ssn => all-exp $ \case \elim __, \elim __ \with {
+    | t', beta f' p q => some-exp (q *> rewriteI (pmap body p) idp)
+    | app t' _, red-left r idp => cases (t', r) \with {
+      | lam f', red-lam r => \let rsub => red1-subst (maybe a var) r
+        \in reduce-exp (rtc-base rsub) (betaExpansion idp (acc asn) (ssn _ rsub))
+    }
+    | app _ a', red-right idp r =>
+        \let rsub => red-subst-arg f (maybe a var) (maybe a' var) (\case \elim __ \with {
+          | nothing => rtc-base r
+          | just _ => rtc-refl idp})
+        \in reduce-exp rsub $ betaExpansion idp (asn a' r) (redAcc rsub (acc ssn))
+  }
+\where {
+  \func body {V : \Set} (t : Term V) : Term (Maybe V) \elim t
+    | lam f => f
+    | _ => unit
+
+  \func red1-subst {U V : \Set} (env : U -> Term V) {t s : Term U} (r : Red1 t s) : Red1 (t >>= env) (s >>= env)
+    \elim t, s, r
+    | app _ a, s, beta f idp p => beta (f >>= liftM env) idp (pmap (__ >>= env) p *> subst-beta f a env)
+    | app t _, app s _, red-left r idp => red-left (red1-subst env r) idp
+    | app _ t, app _ s, red-right idp r => red-right idp (red1-subst env r)
+    | lam t, lam s, red-lam r => red-lam $ red1-subst (liftM env) r
+
+  \func subst-beta {U V : \Set} (f : Term (Maybe U)) (a : Term U) (env : U -> Term V)
+    : (f >>= maybe a var) >>= env = (f >>= liftM env) >>= maybe (a >>= env) var
+    => Term->>=-assoc f (maybe a var) env *> pmap (f >>=) (ext $ \case \elim __ \with {
+      | nothing => idp
+      | just u => inv $ typeableInterp.subst-bind just (maybe (a >>= env) var) (env u) *> return-right (env u)
+    }) *> inv (Term->>=-assoc f (liftM env) (maybe (a >>= env) var))
+
+  \func red-subst-arg {U V : \Set} (t : Term U) (f g : U -> Term V) (r : \Pi (u : U) -> Red (f u) (g u))
+    : Red (t >>= f) (t >>= g)
+  \elim t
+  | unit => rtc-refl idp
+  | var u => r u
+  | app t1 t2 => rtc-trans (redAppLeft $ red-subst-arg t1 f g r) (redAppRight $ red-subst-arg t2 f g r)
+  | lam t => unfold (>>=) $ redLam $ red-subst-arg t (liftM f) (liftM g) (\case \elim __ \with {
+    | nothing => rtc-refl idp
+    | just u => red-rename just (r u)
+  })
+
+  \func red-rename {U V : \Set} (f : U -> V) {t s : Term U} (r : Red t s) : Red (termMap f t) (termMap f s)
+    \elim r
+    | rtc-refl idp => rtc-refl idp
+    | rtc-base r => rtc-base $ red1-rename f r
+    | rtc-trans r1 r2 => rtc-trans (red-rename f r1) (red-rename f r2)
+
+  \func red1-rename {U V : \Set} (f : U -> V) {t s : Term U} (r : Red1 t s) : Red1 (termMap f t) (termMap f s)
+    => rewrite (termMap-return f t, termMap-return f s) $ red1-subst (\lam u => var (f u)) r
+
+  \func termMap-return {U V : \Set} (f : U -> V) (t : Term U) : termMap f t = t >>= \lam u => var (f u)
+    => inv (return-right (termMap f t)) *> typeableInterp.subst-bind f var t
+}
 
 -- 8. Докажите typeableInterp из лекции
 
@@ -205,7 +318,7 @@
   : Interp T (t >>= env)
   \elim t, T, p
   | unit, Unit, unit-type => neutralInterp Unit unit-neutral
-  | var u, T, var-type p => rewriteI p $ C u
+  | var u, T, var-type idp => C u
   | app t1 t2, T, app-type S p q => (typeableInterp ctx env C p) (t2 >>= env) (typeableInterp ctx env C q)
   | lam t', Arr S T, lam-type p => \lam s i =>
     \have
