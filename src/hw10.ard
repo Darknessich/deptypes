@@ -83,10 +83,6 @@
   | refl (x = y)
   | inc (R x y)
 
-\func So<->unDecide {D : \Type} (d : Decide D) : So (decToBool d) <-> D => dbd.aux d
-\func So->unDecide  {D : \Type} (d : Decide D) => (So<->unDecide d).1
-\func unDecide->So  {D : \Type} (d : Decide D) => (So<->unDecide d).2
-
 \func ReflClosure_<-isProp (n m : Nat) : isProp (ReflClosure (\lam x y => So (x < y)) n m)
   => \case \elim __, \elim __ \with {
     | refl p, refl q => pmap refl $ Nat-isSet n m p q
@@ -100,11 +96,7 @@
     | suc n, _, idp => eq-not-less idp r
 
 --  \func Nat-isSet : baz
-  \func Nat-isSet : isSet Nat => setLem
-    (\lam n m => So (n == m))
-    (\lam _ _ => So-eq)
-    (\lam a => unDecide->So (NatEq.decideEq a a) idp)
-    (\lam {a} {a'} => So->unDecide $ NatEq.decideEq a a')
+  \func Nat-isSet : isSet Nat => Dec-isSet NatEq.decideEq
 }
 
 \func ReflClosure_<=-isNotProp (p : \Pi (n m : Nat) -> isProp (ReflClosure LessOrEq n m)) : Empty
@@ -117,6 +109,10 @@
 
 
 -- 8. Докажите, что тип с разрешимым равенством является множеством
+
+\func So<->unDecide {D : \Type} (d : Decide D) : So (decToBool d) <-> D => dbd.aux d
+\func So->unDecide  {D : \Type} (d : Decide D) => (So<->unDecide d).1
+\func unDecide->So  {D : \Type} (d : Decide D) => (So<->unDecide d).2
 
 \func Dec-isSet {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) : isSet A
   => setLem (\lam x y => So (decToBool $ dec x y))
@@ -196,7 +192,21 @@
   : (\Pi (x : A) -> B x) `hasLevel` n
   \elim n
   | 0 => pi-isSet B p
-  | suc n => \lam f g
-    => transport (__ `hasLevel` n)
-       {?}
-       (levelPi (\lam x => f x = g x) n (\lam x => p x (f x) (g x)))
+  | suc n => \lam f g => retract-level n funExt unext (\lam _ => idp)
+           $ levelPi (\lam x => f x = g x) n (\lam x => p x (f x) (g x))
+\where {
+  \func retract-level {A B : \Type} (n : Nat) (f : A -> B) (g : B -> A) (h : \Pi (x : B) -> f (g x) = x)
+            (p : A `hasLevel` n) : B `hasLevel` n \elim n
+    | 0 => \lam x y => retract-isProp (p (g x) (g y)) (pmap g) (gx=gy->x=y f g h) (pmap-g-inv f g h)
+    | suc n => \lam x y => retract-level n (gx=gy->x=y f g h) (pmap g) (pmap-g-inv f g h) (p (g x) (g y))
+
+  \func gx=gy->x=y {A B : \Type} (f : A -> B) (g : B -> A)
+    (h : \Pi (x : B) -> f (g x) = x) {x y : B} (p : g x = g y)
+    : x = y
+    => (inv (h x) *> pmap f p) *> h y
+
+  \func pmap-g-inv {A B : \Type} (f : A -> B) (g : B -> A)
+    (h : \Pi (x : B) -> f (g x) = x) {x y : B} (p : x = y)
+    : gx=gy->x=y f g h (pmap g p) = p \elim p
+    | idp => inv-left $ h x
+}
