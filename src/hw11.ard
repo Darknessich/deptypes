@@ -1,17 +1,31 @@
 \import Data.Bool
+\import Data.Or (Or \as Sum)
+\import Equiv
+\import Equiv.Univalence
 \import Function
-\import Logic (<->)
+\import Function.Meta
+\import Logic (<->, prop-isProp)
+\import Meta
+\import Paths (*>, pmap)
+\import Paths.Meta
+\import lect02 (absurd)
+\import  lect04 (Fin, fzero, fsuc)
+\import lect05 (funExt, sigmaExt', unext)
+\import lect10 (setLem)
 \import lect11
-
+\open Nat
 
 -- 1. Докажите, что если A : \Prop, то Trunc A эквивалентен A
 
-\func trunc-prop {A : \Prop} : Trunc A <-> A => {?}
+\func trunc-prop {A : \Prop} : Trunc A <-> A
+  => (Trunc-elim id, trunc)
 
 
 -- 2. Докажите следующий закон де Моргана
 
-\func deMorgan (A B C : \Prop) : (\Sigma A (B `Or` C)) <-> ((\Sigma A B) `Or` (\Sigma A C)) => {?}
+\func deMorgan (A B C : \Prop) : (\Sigma A (B `Or` C)) <-> ((\Sigma A B) `Or` (\Sigma A C))
+  => (\case \elim __ \with {| (a, inl b) => inl (a, b) | (a, inr c) => inr (a, c)},
+      \case \elim __ \with {| inl (a, b) => (a, inl b) | inr (a, c) => (a, inr c)})
 
 
 -- 3. Определите элиминатор для Or через Or-rec, не используя паттерн матчинг на Or
@@ -20,16 +34,34 @@
               (f : \Pi (x : A) -> C (inl x))
               (g : \Pi (y : B) -> C (inr y))
               (p : A `Or` B)
-  : C p => {?}
-
+  : C p
+  => Or-rec (\lam x => transport C (prop-isProp (inl x) p) (f x))
+            (\lam y => transport C (prop-isProp (inr y) p) (g y)) p
 
 -- 4. Докажите, что тип утверждений является множеством
 
-\func prop-isSet : isSet \Prop => {?}
-
+\func prop-isSet : isSet \Prop
+  => setLem (__ <-> __) (\lam _ _ => prop-isProp) (\lam _ => (id, id)) (\lam (f, g) => propExt f g)
 
 -- 5. Докажите, что функции Prop1-to-Prop2 и Prop2-to-Prop1 взаимно обратны и, как следствие, что Prop1 = Prop2
 
+\func Prop1-equiv-Prop2 : QEquiv {Prop1} {Prop2} \cowith
+  | f => Prop1-to-Prop2
+  | ret => Prop2-to-Prop1
+  | ret_f _ => propExt uninc inc
+  | f_sec P => sigmaExt' helper (ext $ \lam x y => isProp->isSet P.2 x y _ _)
+\where {
+  \lemma uninc {A : \Type} {h : isProp A} (p : Prop2-to-Prop1' A h) : A \level h \elim p
+    | inc a => a
+
+  \func helper {A : \Type} {h : isProp A} : (Prop1-to-Prop2 (Prop2-to-Prop1 (A, h))).1 = A
+    => path $ iso uninc inc (\lam _ => prop-isProp _ _) (\lam _ => h _ _)
+
+  \func isProp->isSet {A : \Type} (h : isProp A) : isSet A
+    => setLem (\lam _ _ => \Sigma) (\lam _ _ => prop-isProp) (\lam _ => ()) (\lam {x} {y} _ => h x y)
+}
+
+\func Prop1=Prop2 : Prop1 = Prop2 => equivalence=>equality Prop1-equiv-Prop2
 
 -- Можно сделать только одно из упражнений 6a, 6b на выбор
 
@@ -39,7 +71,8 @@
 
 \func isCogenerator (C : \Type) => \Pi {A B : \Set} (f g : A -> B) (p : \Pi (h : B -> C) -> h o f = h o g) -> f = g
 
-\func PropIsCogenerator : isCogenerator \Prop => {?}
+\func PropIsCogenerator : isCogenerator \Prop
+  => \lam f _ p => funExt $ \lam a => rewriteI (unext (p $ \lam b => f a = b) a) idp
 
 -- 6b. Тип X называется инъективным, если для любой функции f : A -> X и любой инъекции i : A -> B
 --     существует функция l : B -> X такая, что l o i = f
@@ -50,13 +83,78 @@
 \func isInjective (X : \Type) =>
   \Pi {A B : \Type} (f : A -> X) (i : A -> B) (p : isInj i) -> \Sigma (l : B -> X) (l o i = f)
 
-\func Prop-isInjective : isInjective \Prop => {?}
+\func Prop-isInjective : isInjective \Prop
+  => \lam {A} {B} f i p =>
+     \let extend (b : B) => \Pi (a : A) -> b = i a -> f a
+     \in (extend, funExt $ \lam a => propExt (\lam ex' => ex' a idp)
+                                             (\lam fa a' q => rewriteI (p a a' q) fa))
 
 
 -- Можно сделать только одно из упражнений 7a, 7b на выбор
 
 -- 7a. Докажите, что (Bool = Bool) = Bool
 
-\func BoolAut : (Bool = Bool) = Bool => {?}
+\func BoolAut : (Bool = Bool) = Bool
+  => equivalence=>equality univalence *> equivalence=>equality boolEquivs
+  \where {
+    \func bool->Equiv (b : Bool) : Equiv {Bool} {Bool} \elim b
+      | false => idEquiv
+      | true => \new QEquiv not not not-not not-not
+
+    \func boolEquivs : QEquiv {Equiv {Bool} {Bool}} {Bool} \cowith
+      | f e => e false
+      | ret => bool->Equiv
+      | ret_f e => Equiv.equals (funExt \case \elim __ \with {
+        | false => cases (e false) idp
+        | true => cases (e false, e true, e.isInj {true} {false}) \with {
+          | false, false, inj => \case inj idp
+          | false, true, _ => idp
+          | true, false, _ => idp
+          | true, true, inj => \case inj idp
+        }
+      })
+      | f_sec b => cases b idp
+  }
 
 -- 7b. Докажите, что (n+m)-элементное множество равно размеченному объединению n- и m-элементных множеств
+
+\func FinSum {n m : Nat} : Fin (n + m) = Sum (Fin n) (Fin m)
+  => equivalence=>equality FinEquiv
+\where {
+  \func FinEquiv {n m : Nat} : QEquiv {Fin (n + m)} {Sum (Fin n) (Fin m)} \cowith
+    | f => split
+    | ret => join
+    | ret_f => join-split
+    | f_sec => split-join
+
+  \func shift-left {n m : Nat} (f : Sum (Fin n) (Fin m)) : Sum (Fin (suc n)) (Fin m) \elim f
+    | Sum.inl f' => Sum.inl $ fsuc f'
+    | Sum.inr f' => Sum.inr f'
+
+  \func split {n m : Nat} (f : Fin (n + m)) : Sum (Fin n) (Fin m) \elim n, f
+    | 0, f => Sum.inr f
+    | suc n, fzero => Sum.inl fzero
+    | suc n, fsuc f => shift-left (split f)
+
+  \func join {n m : Nat} (f : Sum (Fin n) (Fin m)) : Fin (n + m) \elim n, f
+    | 0, Sum.inl ()
+    | 0, Sum.inr f => f
+    | suc n, Sum.inl fzero => fzero
+    | suc n, Sum.inl (fsuc f) => fsuc $ join (Sum.inl f)
+    | suc n, Sum.inr f => fsuc $ join (Sum.inr f)
+
+  \func join-split {n m : Nat} (f : Fin (n + m)) : join (split f) = f \elim n, f
+    | 0, f => idp
+    | suc n, fzero => idp
+    | suc n, fsuc f => cases (split f, join-split f) \with {
+      | Sum.inl f', p => pmap fsuc p
+      | Sum.inr f', p => pmap fsuc p
+    }
+
+  \func split-join {n m : Nat} (f : Sum (Fin n) (Fin m)) : split (join f) = f \elim n, f
+    | 0, Sum.inl ()
+    | 0, Sum.inr f => idp
+    | suc n, Sum.inl fzero => idp
+    | suc n, Sum.inl (fsuc f) => pmap shift-left $ split-join (Sum.inl f)
+    | suc n, Sum.inr f => pmap shift-left $ split-join (Sum.inr f)
+}
