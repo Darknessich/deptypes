@@ -1,17 +1,34 @@
-\import Function (o)
+\import Function (id, o)
+\import Function.Meta
 \import Logic
+\import Meta
+\import Paths
+\import Paths.Meta
+\import hw07 (contrProp)
 \import lect12 \hiding (Int', pos, neg)
-
 
 -- 1. Определите функцию negPred : Int -> Int такую, что negPred x = x, если x > 0, и negPred x = x - 1, если x <= 0
 
-\func negPred (x : Int) : Int => {?}
+\func negPred (_ : Int) : Int
+  | pos 0 => neg 1
+  | pos (suc n) => pos (suc n)
+  | neg (suc n) => neg (suc $ suc n)
 
 -- 2. Определите функции сложения и умножения для Int
 
-\func \infixl 6 + (x y : Int) : Int => {?}
+\func \infixl 6 + (_ _ : Int) : Int
+  | pos n, pos m => pos (n Nat.+ m)
+  | pos (suc n), neg (suc m) => pos n + neg m
+  | pos 0, neg (suc m) => neg (suc m)
+  | neg (suc n), pos (suc m) => neg n + pos m
+  | neg (suc n), pos 0 => neg (suc n)
+  | neg (suc n), neg (suc m) => neg (suc $ suc $ n Nat.+ m)
 
-\func \infixl 7 * (x y : Int) : Int => {?}
+\func \infixl 7 * (_ _ : Int) : Int
+  | pos n, pos m => pos (n Nat.* m)
+  | neg (suc n), neg (suc m) => pos (suc n Nat.* suc m)
+  | pos n, neg (suc m) => neg (n Nat.* suc m)
+  | neg (suc n), pos m => neg (suc n Nat.* m)
 
 -- 3. Определите тип данных BinNat для бинарных натуральных чисел
 --    У него должно быть три конструктора: для 0, для чисел вида 2*n и чисел вида 2*n+1
@@ -19,31 +36,46 @@
 --    Используйте типы данных с условиями, чтобы вычислительно отождествить различные нули
 
 \data BinNat
+  | b-zero
+  | b-even BinNat \with { | b-zero => b-zero }
+  | b-odd BinNat
 
 -- 4. Докажите, что функция pred сюръективна
 
-\func pred (n : Nat) : Nat
+\func pred (_ : Nat) : Nat
   | 0 => 0
   | suc n => n
 
-\func pred-is-sur : isSurj pred => {?}
+\func pred-is-sur : isSurj pred
+  => \lam n => inP (suc n, idp)
 
 -- 5. Докажите, что функция suc не сюръективна
 
-\func suc-is-not-sur (p : isSurj suc) : Empty => {?}
+\func suc-is-not-sur (p : isSurj suc) : Empty
+  => \case p 0 \with { | inP t => \case t.2 \with {} }
 
 -- 6. Пусть f : A -> B и g : B -> C ─ некоторые функции
 --    Докажите, что если f и g сюръективны, то g o f также сюръективна
 --    Докажите, что если g o f сюръективна, то g также сюръективна
 
-\func o-sur {A B C : \Type} (f : A -> B) (g : B -> C) (p : isSurj f) (q : isSurj g) : isSurj (g o f) => {?}
+\func o-sur {A B C : \Type} (f : A -> B) (g : B -> C) (p : isSurj f) (q : isSurj g) : isSurj (g o f)
+  => \lam c => \case q c \with {
+    | inP (b, q') => \case p b \with {
+      | inP (a, p') => inP (a, transport (g __ = c) (inv p') q')
+    }
+  }
 
-\func o-sur' {A B C : \Type} (f : A -> B) (g : B -> C) (p : isSurj (g o f)) : isSurj g => {?}
+\func o-sur' {A B C : \Type} (f : A -> B) (g : B -> C) (p : isSurj (g o f)) : isSurj g
+  => \lam c => \case p c \with { | inP (a, p') => inP (f a, p') }
 
 -- 7. Определите множество конечных подмножеств множества A,
 --    то есть списков элементов A с точностью до перестановок и повторений элементов
 
-\data Set (A : \Set) : \Set
+\truncated \data Set (A : \Set) : \Set
+  | s-empty
+  | s-elem A (Set A)
+  | s-swap {a b : A} {s : Set A} : s-elem a (s-elem b s) = s-elem b (s-elem a s)
+  | s-repeat {a : A} {s : Set A} : s-elem a (s-elem a s) = s-elem a s
 
 -- 8. Докажите теорему Кантора
 
@@ -61,15 +93,45 @@
   => (=, =-isInj)
 
 \func cantor2 (A : \Set) (f : A -> Subs A) (p : isSurj f) : Empty
-  => {?}
+  => \case p (\lam a => Not (f a a)) \with {
+    | inP (a, p') => contrProp (transport id $ pmap (__ a) p') (transport id $ inv $ pmap (__ a) p')
+  }
 
 -- Optional
 -- 9. Постройте функции Nat -> BinNat и BinNat -> Nat и докажите, что они взаимно обратны
 
-\func NatToBinNat (n : Nat) : BinNat => {?}
+\func b-suc (_ : BinNat) : BinNat
+  | b-zero => b-odd b-zero
+  | b-even b => b-odd b
+  | b-odd b => b-even $ b-suc b
 
-\func BinNatToNat (b : BinNat) : Nat => {?}
+\func NatToBinNat (_ : Nat) : BinNat
+  | zero => b-zero
+  | suc n => b-suc $ NatToBinNat n
 
-\func nbn (n : Nat) : BinNatToNat (NatToBinNat n) = n => {?}
+\func double (_ : Nat) : Nat
+  | 0 => 0
+  | suc n => suc $ suc $ double n
 
-\func bnb (b : BinNat) : NatToBinNat (BinNatToNat b) = b => {?}
+\func BinNatToNat (_ : BinNat) : Nat
+  | b-zero => 0
+  | b-even b => double $ BinNatToNat b
+  | b-odd b => suc $ double $ BinNatToNat b
+
+\func b-suc-lemm {b : BinNat} : BinNatToNat (b-suc b) = suc (BinNatToNat b) \elim b
+  | b-zero => idp
+  | b-even b => idp
+  | b-odd b => rewrite b-suc-lemm idp
+
+\func nbn (n : Nat) : BinNatToNat (NatToBinNat n) = n \elim n
+  | 0 => idp
+  | suc n => b-suc-lemm *> pmap suc (nbn n)
+
+\func double-lemm {n : Nat} : NatToBinNat (double n) = b-even (NatToBinNat n) \elim n
+  | 0 => idp
+  | suc n => pmap (b-suc o b-suc) double-lemm
+
+\func bnb (b : BinNat) : NatToBinNat (BinNatToNat b) = b \elim b
+  | b-zero => idp
+  | b-even b => double-lemm *> pmap b-even (bnb b)
+  | b-odd b => rewrite double-lemm $ pmap b-odd (bnb b)
